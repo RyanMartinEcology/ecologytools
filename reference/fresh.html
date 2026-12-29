@@ -11,7 +11,7 @@ herbivore, using linear programming."></head><body>
 
     <a class="navbar-brand me-2" href="../index.html">ecologytools</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">1.1</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">1.1.1</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -51,7 +51,7 @@ herbivore, using linear programming.</p>
 <span>  dmi_unit <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"g_day"</span>, <span class="st">"kg_day"</span><span class="op">)</span>,</span>
 <span>  output_area_unit <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"kg_ha"</span>, <span class="st">"g_m2"</span>, <span class="st">"g_900m2"</span>, <span class="st">"kg_m2"</span>, <span class="st">"g_ha"</span><span class="op">)</span>,</span>
 <span>  area <span class="op">=</span> <span class="cn">NULL</span>,</span>
-<span>  animal_de_req <span class="op">=</span> <span class="fl">11.5</span>,</span>
+<span>  animal_de_req <span class="op">=</span> <span class="kw">if</span> <span class="op">(</span><span class="va">de_unit</span> <span class="op">==</span> <span class="st">"kcal_g"</span><span class="op">)</span> <span class="fl">2.75</span> <span class="kw">else</span> <span class="fl">11.5</span>,</span>
 <span>  animal_dp_req <span class="op">=</span> <span class="fl">7.5</span>,</span>
 <span>  animal_dmi <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  max_any_forage_prop <span class="op">=</span> <span class="fl">1</span>,</span>
@@ -67,7 +67,9 @@ herbivore, using linear programming.</p>
 <dl><dt id="arg-biomass-data">biomass_data<a class="anchor" aria-label="anchor" href="#arg-biomass-data"></a></dt>
 <dd><p>Long-format data frame with one row per forage per
 patch.
-Required columns: <code>plant_id</code> (character), <code>biomass</code> (numeric).
+Required columns: <code>plant_id</code> (character), <code>biomass</code> (numeric, dry
+weight in <code>biomass_unit</code>; the total collected over the patch's <code>area</code>,
+not a density).
 Optional columns:</p><ul><li><p><code>patch_id</code> (character or factor) – groups rows into patches; one LP
 is solved per patch. If absent, all rows are treated as a single
 patch and a warning is issued.</p></li>
@@ -75,9 +77,12 @@ patch and a warning is issued.</p></li>
 into parts with different nutritional values (e.g., leaves vs.
 twigs). Must match the column name used in <code>nutrition_data</code>. If
 absent in both tables, the join uses <code>plant_id</code> only.</p></li>
-<li><p><code>area</code> (numeric, m^2) – area over which biomass was collected. Must
-be constant within a patch. Overridden by the <code>area</code> argument if
-both are supplied.</p></li>
+<li><p><code>area</code> (numeric, m^2) – total area the patch's biomass came from.
+Must be constant within a patch. If biomass is pooled across
+quadrats, use their combined area (e.g., 5 for five 1-m^2 quadrats).
+Biomass density is <code>biomass / area</code>, so doubling the area halves
+every biomass result. Overridden by the <code>area</code> argument if both are
+supplied.</p></li>
 <li><p><code>habitat_type</code> (integer, factor, or character) – habitat
 classification for each row. If present, a <code>$habitat</code> element is
 added to the output with per-habitat-type summaries averaged across
@@ -87,12 +92,14 @@ patches. Also propagated to the <code>$detail</code> output as a column.</p></li
 
 <dt id="arg-nutrition-data">nutrition_data<a class="anchor" aria-label="anchor" href="#arg-nutrition-data"></a></dt>
 <dd><p>Lookup data frame, one row per plant_id (and part).
-Required columns: <code>plant_id</code> (character), <code>de</code> (numeric), <code>dp</code>
-(numeric), <code>diet_proportion</code> (numeric, 0–1).
+Required columns: <code>plant_id</code> (character), <code>de</code> (numeric, digestible
+energy in <code>de_unit</code>), <code>dp</code> (numeric, digestible protein in g/100 g of
+dry matter), <code>diet_proportion</code> (numeric, 0–1).
 Optional columns:</p><ul><li><p><code>plant_part</code> or <code>plant_phenology</code> (character) – must match the
 column name used in <code>biomass_data</code>.</p></li>
 <li><p><code>sd_de</code> and <code>sd_dp</code> (numeric) – standard deviations of <code>de</code> and
-<code>dp</code>. Both must be present or neither. If present, each forage is
+<code>dp</code>, in the same units as <code>de</code> (<code>de_unit</code>) and <code>dp</code> (g/100 g).
+Both must be present or neither. If present, each forage is
 expanded into low/mid/high SD groups in the LP (proportions 0.16 /
 0.68 / 0.16 from the normal distribution), allowing partial
 inclusion of forages near a nutritional threshold. Forages with <code>NA</code>
@@ -101,12 +108,16 @@ SD values stay as a single (mean) group.</p></li>
 
 
 <dt id="arg-biomass-unit">biomass_unit<a class="anchor" aria-label="anchor" href="#arg-biomass-unit"></a></dt>
-<dd><p>Unit of <code>biomass</code> column. <code>"g"</code> (default) or <code>"kg"</code>.</p></dd>
+<dd><p>Unit of <code>biomass</code> column (dry weight). <code>"g"</code> (default)
+or <code>"kg"</code>.</p></dd>
 
 
 <dt id="arg-de-unit">de_unit<a class="anchor" aria-label="anchor" href="#arg-de-unit"></a></dt>
-<dd><p>Unit of <code>de</code> column and <code>animal_de_req</code>. <code>"kj_g"</code> (default)
-or <code>"kcal_g"</code>.</p></dd>
+<dd><p>Unit of <code>de</code>, <code>sd_de</code>, and <code>animal_de_req</code>. <code>"kj_g"</code>
+(default) or <code>"kcal_g"</code>. This is a label, not a conversion: <code>de</code>,
+<code>sd_de</code>, and any <code>animal_de_req</code> you supply must already be in this
+unit (1 kcal = 4.184 kJ). It only sets the default <code>animal_de_req</code> and
+the unit of the energy columns in the output.</p></dd>
 
 
 <dt id="arg-dmi-unit">dmi_unit<a class="anchor" aria-label="anchor" href="#arg-dmi-unit"></a></dt>
@@ -114,12 +125,18 @@ or <code>"kcal_g"</code>.</p></dd>
 
 
 <dt id="arg-output-area-unit">output_area_unit<a class="anchor" aria-label="anchor" href="#arg-output-area-unit"></a></dt>
-<dd><p>Unit for output biomass densities and animal days.
-One of <code>"kg_ha"</code> (default), <code>"g_m2"</code>, <code>"g_900m2"</code>, <code>"kg_m2"</code>, or <code>"g_ha"</code>.</p></dd>
+<dd><p>Unit for output biomass densities, and the area
+that animal days refer to. One of <code>"kg_ha"</code> (default), <code>"g_m2"</code>,
+<code>"g_900m2"</code>, <code>"kg_m2"</code>, or <code>"g_ha"</code>. Animal days are per hectare for
+<code>"kg_ha"</code> and <code>"g_ha"</code>, per m^2 for <code>"g_m2"</code> and <code>"kg_m2"</code>, and per 900
+m^2 (one 30-m pixel) for <code>"g_900m2"</code>. Biomass is rounded to 2 decimals,
+or 5 for <code>"kg_m2"</code>.</p></dd>
 
 
 <dt id="arg-area">area<a class="anchor" aria-label="anchor" href="#arg-area"></a></dt>
-<dd><p>Scalar area in m^2 over which biomass was collected. If
+<dd><p>Scalar total area in m^2 that each patch's biomass came from,
+applied to every patch. If biomass is pooled across quadrats, use their
+combined area; doubling the area halves every biomass result. If
 supplied and <code>biomass_data</code> has an <code>area</code> column, the argument wins (with
 warning). At least one of the two must be present.</p></dd>
 
@@ -127,8 +144,9 @@ warning). At least one of the two must be present.</p></dd>
 <dt id="arg-animal-de-req">animal_de_req<a class="anchor" aria-label="anchor" href="#arg-animal-de-req"></a></dt>
 <dd><p>Minimum digestible energy concentration of the diet,
 in units matching <code>de_unit</code>. Scalar or numeric vector. Default 11.5
-(kJ/g, corresponding to a moderate-quality diet of roughly 60% dry
-matter digestibility for a generalist herbivore). When <code>animal_de_req</code>
+kJ/g, or 2.75 kcal/g when <code>de_unit = "kcal_g"</code> (corresponding to a
+moderate-quality diet of roughly 60% dry matter digestibility for a
+generalist herbivore). When <code>animal_de_req</code>
 and <code>animal_dp_req</code> are both vectors they must be the same length, and
 each pair (<code>animal_de_req[i]</code>, <code>animal_dp_req[i]</code>) is a separate LP
 solve per patch, producing a separate row in <code>summary</code> and a separate
@@ -179,7 +197,7 @@ Columns: <code>patch_id</code>, <code>de_req</code>, <code>dp_req</code>, <code>
 <code>mean_de_total</code>, <code>mean_dp_total</code>, <code>mean_de_suitable</code>,
 <code>mean_dp_suitable</code>, <code>n_forages_used</code>, <code>limiting_constraint</code>. A
 logical <code>infeasible</code> column is added only if at least one row was
-infeasible.</p></li>
+infeasible. See Units below.</p></li>
 <li><p><code>detail</code> – a tibble with one row per forage per patch per
 constraint pair (SD groups collapsed back to the biological forage).
 Columns: <code>patch_id</code>, <code>de_req</code>, <code>dp_req</code>, <code>plant_id</code>, <code>plant_part</code> or
@@ -221,6 +239,24 @@ normality implied by reporting SDs in the first place.</p></li>
 column added to the summary.</p></li>
 <li><p><code>min_total_biomass</code> is specified in the user's chosen
 <code>output_area_unit</code> rather than fixed at kg/ha.</p></li>
+</ul></div>
+    <div class="section level2">
+    <h2 id="units">Units<a class="anchor" aria-label="anchor" href="#units"></a></h2>
+
+
+<p>Units of the output columns:</p><ul><li><p>Biomass (<code>total_biomass_available</code>, <code>suitable_biomass</code>,
+<code>biomass_available</code>, <code>biomass_used</code>, <code>mean_total_biomass_per_area</code>,
+<code>mean_suitable_biomass_per_area</code>): dry weight in <code>output_area_unit</code>.</p></li>
+<li><p><code>animal_days_per_area</code>: days one animal could feed on the suitable
+biomass (above <code>min_total_biomass</code>), per hectare, m^2, or 900 m^2 as
+set by <code>output_area_unit</code>.</p></li>
+<li><p>Energy (<code>de_req</code>, <code>mean_de_total</code>, <code>mean_de_suitable</code>): <code>de_unit</code>, per
+gram of dry matter.</p></li>
+<li><p>Protein (<code>dp_req</code>, <code>mean_dp_total</code>, <code>mean_dp_suitable</code>): g/100 g of dry
+matter.</p></li>
+<li><p><code>pct_suitable_biomass</code>: percent (0–100). <code>prop_used</code> (of the forage's
+available biomass) and <code>prop_of_total</code> (of the diet): proportions
+(0–1).</p></li>
 </ul></div>
     <div class="section level2">
     <h2 id="references">References<a class="anchor" aria-label="anchor" href="#references"></a></h2>

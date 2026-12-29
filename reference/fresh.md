@@ -15,7 +15,7 @@ fresh(
   dmi_unit = c("g_day", "kg_day"),
   output_area_unit = c("kg_ha", "g_m2", "g_900m2", "kg_m2", "g_ha"),
   area = NULL,
-  animal_de_req = 11.5,
+  animal_de_req = if (de_unit == "kcal_g") 2.75 else 11.5,
   animal_dp_req = 7.5,
   animal_dmi = NULL,
   max_any_forage_prop = 1,
@@ -29,8 +29,9 @@ fresh(
 - biomass_data:
 
   Long-format data frame with one row per forage per patch. Required
-  columns: `plant_id` (character), `biomass` (numeric). Optional
-  columns:
+  columns: `plant_id` (character), `biomass` (numeric, dry weight in
+  `biomass_unit`; the total collected over the patch's `area`, not a
+  density). Optional columns:
 
   - `patch_id` (character or factor) – groups rows into patches; one LP
     is solved per patch. If absent, all rows are treated as a single
@@ -41,9 +42,12 @@ fresh(
     twigs). Must match the column name used in `nutrition_data`. If
     absent in both tables, the join uses `plant_id` only.
 
-  - `area` (numeric, m^2) – area over which biomass was collected. Must
-    be constant within a patch. Overridden by the `area` argument if
-    both are supplied.
+  - `area` (numeric, m^2) – total area the patch's biomass came from.
+    Must be constant within a patch. If biomass is pooled across
+    quadrats, use their combined area (e.g., 5 for five 1-m^2 quadrats).
+    Biomass density is `biomass / area`, so doubling the area halves
+    every biomass result. Overridden by the `area` argument if both are
+    supplied.
 
   - `habitat_type` (integer, factor, or character) – habitat
     classification for each row. If present, a `$habitat` element is
@@ -53,27 +57,32 @@ fresh(
 - nutrition_data:
 
   Lookup data frame, one row per plant_id (and part). Required columns:
-  `plant_id` (character), `de` (numeric), `dp` (numeric),
-  `diet_proportion` (numeric, 0–1). Optional columns:
+  `plant_id` (character), `de` (numeric, digestible energy in
+  `de_unit`), `dp` (numeric, digestible protein in g/100 g of dry
+  matter), `diet_proportion` (numeric, 0–1). Optional columns:
 
   - `plant_part` or `plant_phenology` (character) – must match the
     column name used in `biomass_data`.
 
   - `sd_de` and `sd_dp` (numeric) – standard deviations of `de` and
-    `dp`. Both must be present or neither. If present, each forage is
-    expanded into low/mid/high SD groups in the LP (proportions 0.16 /
-    0.68 / 0.16 from the normal distribution), allowing partial
-    inclusion of forages near a nutritional threshold. Forages with `NA`
-    SD values stay as a single (mean) group.
+    `dp`, in the same units as `de` (`de_unit`) and `dp` (g/100 g). Both
+    must be present or neither. If present, each forage is expanded into
+    low/mid/high SD groups in the LP (proportions 0.16 / 0.68 / 0.16
+    from the normal distribution), allowing partial inclusion of forages
+    near a nutritional threshold. Forages with `NA` SD values stay as a
+    single (mean) group.
 
 - biomass_unit:
 
-  Unit of `biomass` column. `"g"` (default) or `"kg"`.
+  Unit of `biomass` column (dry weight). `"g"` (default) or `"kg"`.
 
 - de_unit:
 
-  Unit of `de` column and `animal_de_req`. `"kj_g"` (default) or
-  `"kcal_g"`.
+  Unit of `de`, `sd_de`, and `animal_de_req`. `"kj_g"` (default) or
+  `"kcal_g"`. This is a label, not a conversion: `de`, `sd_de`, and any
+  `animal_de_req` you supply must already be in this unit (1 kcal =
+  4.184 kJ). It only sets the default `animal_de_req` and the unit of
+  the energy columns in the output.
 
 - dmi_unit:
 
@@ -81,26 +90,31 @@ fresh(
 
 - output_area_unit:
 
-  Unit for output biomass densities and animal days. One of `"kg_ha"`
-  (default), `"g_m2"`, `"g_900m2"`, `"kg_m2"`, or `"g_ha"`.
+  Unit for output biomass densities, and the area that animal days refer
+  to. One of `"kg_ha"` (default), `"g_m2"`, `"g_900m2"`, `"kg_m2"`, or
+  `"g_ha"`. Animal days are per hectare for `"kg_ha"` and `"g_ha"`, per
+  m^2 for `"g_m2"` and `"kg_m2"`, and per 900 m^2 (one 30-m pixel) for
+  `"g_900m2"`. Biomass is rounded to 2 decimals, or 5 for `"kg_m2"`.
 
 - area:
 
-  Scalar area in m^2 over which biomass was collected. If supplied and
-  `biomass_data` has an `area` column, the argument wins (with warning).
-  At least one of the two must be present.
+  Scalar total area in m^2 that each patch's biomass came from, applied
+  to every patch. If biomass is pooled across quadrats, use their
+  combined area; doubling the area halves every biomass result. If
+  supplied and `biomass_data` has an `area` column, the argument wins
+  (with warning). At least one of the two must be present.
 
 - animal_de_req:
 
   Minimum digestible energy concentration of the diet, in units matching
-  `de_unit`. Scalar or numeric vector. Default 11.5 (kJ/g, corresponding
-  to a moderate-quality diet of roughly 60% dry matter digestibility for
-  a generalist herbivore). When `animal_de_req` and `animal_dp_req` are
-  both vectors they must be the same length, and each pair
-  (`animal_de_req[i]`, `animal_dp_req[i]`) is a separate LP solve per
-  patch, producing a separate row in `summary` and a separate set of
-  rows in `detail`. If one is scalar and the other is a vector, the
-  scalar is recycled to match the vector's length.
+  `de_unit`. Scalar or numeric vector. Default 11.5 kJ/g, or 2.75 kcal/g
+  when `de_unit = "kcal_g"` (corresponding to a moderate-quality diet of
+  roughly 60% dry matter digestibility for a generalist herbivore). When
+  `animal_de_req` and `animal_dp_req` are both vectors they must be the
+  same length, and each pair (`animal_de_req[i]`, `animal_dp_req[i]`) is
+  a separate LP solve per patch, producing a separate row in `summary`
+  and a separate set of rows in `detail`. If one is scalar and the other
+  is a vector, the scalar is recycled to match the vector's length.
 
 - animal_dp_req:
 
@@ -147,6 +161,7 @@ components.
   `mean_de_total`, `mean_dp_total`, `mean_de_suitable`,
   `mean_dp_suitable`, `n_forages_used`, `limiting_constraint`. A logical
   `infeasible` column is added only if at least one row was infeasible.
+  See Units below.
 
 - `detail` – a tibble with one row per forage per patch per constraint
   pair (SD groups collapsed back to the biological forage). Columns:
@@ -201,6 +216,28 @@ et al. (2012) but departs from the original in the following ways:
 
 - `min_total_biomass` is specified in the user's chosen
   `output_area_unit` rather than fixed at kg/ha.
+
+## Units
+
+Units of the output columns:
+
+- Biomass (`total_biomass_available`, `suitable_biomass`,
+  `biomass_available`, `biomass_used`, `mean_total_biomass_per_area`,
+  `mean_suitable_biomass_per_area`): dry weight in `output_area_unit`.
+
+- `animal_days_per_area`: days one animal could feed on the suitable
+  biomass (above `min_total_biomass`), per hectare, m^2, or 900 m^2 as
+  set by `output_area_unit`.
+
+- Energy (`de_req`, `mean_de_total`, `mean_de_suitable`): `de_unit`, per
+  gram of dry matter.
+
+- Protein (`dp_req`, `mean_dp_total`, `mean_dp_suitable`): g/100 g of
+  dry matter.
+
+- `pct_suitable_biomass`: percent (0–100). `prop_used` (of the forage's
+  available biomass) and `prop_of_total` (of the diet): proportions
+  (0–1).
 
 ## References
 
