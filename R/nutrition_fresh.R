@@ -6,7 +6,9 @@
 #'
 #' @param biomass_data Long-format data frame with one row per forage per
 #'   patch.
-#'   Required columns: `plant_id` (character), `biomass` (numeric).
+#'   Required columns: `plant_id` (character), `biomass` (numeric, dry
+#'   weight in `biomass_unit`; the total collected over the patch's `area`,
+#'   not a density).
 #'   Optional columns:
 #'   * `patch_id` (character or factor) -- groups rows into patches; one LP
 #'     is solved per patch. If absent, all rows are treated as a single
@@ -15,38 +17,54 @@
 #'     into parts with different nutritional values (e.g., leaves vs.
 #'     twigs). Must match the column name used in `nutrition_data`. If
 #'     absent in both tables, the join uses `plant_id` only.
-#'   * `area` (numeric, m^2) -- area over which biomass was collected. Must
-#'     be constant within a patch. Overridden by the `area` argument if
-#'     both are supplied.
+#'   * `area` (numeric, m^2) -- total area the patch's biomass came from.
+#'     Must be constant within a patch. If biomass is pooled across
+#'     quadrats, use their combined area (e.g., 5 for five 1-m^2 quadrats).
+#'     Biomass density is `biomass / area`, so doubling the area halves
+#'     every biomass result. Overridden by the `area` argument if both are
+#'     supplied.
 #'   * `habitat_type` (integer, factor, or character) -- habitat
 #'     classification for each row. If present, a `$habitat` element is
 #'     added to the output with per-habitat-type summaries averaged across
 #'     patches. Also propagated to the `$detail` output as a column.
 #' @param nutrition_data Lookup data frame, one row per plant_id (and part).
-#'   Required columns: `plant_id` (character), `de` (numeric), `dp`
-#'   (numeric), `diet_proportion` (numeric, 0--1).
+#'   Required columns: `plant_id` (character), `de` (numeric, digestible
+#'   energy in `de_unit`), `dp` (numeric, digestible protein in g/100 g of
+#'   dry matter), `diet_proportion` (numeric, 0--1).
 #'   Optional columns:
 #'   * `plant_part` or `plant_phenology` (character) -- must match the
 #'     column name used in `biomass_data`.
 #'   * `sd_de` and `sd_dp` (numeric) -- standard deviations of `de` and
-#'     `dp`. Both must be present or neither. If present, each forage is
+#'     `dp`, in the same units as `de` (`de_unit`) and `dp` (g/100 g).
+#'     Both must be present or neither. If present, each forage is
 #'     expanded into low/mid/high SD groups in the LP (proportions 0.16 /
 #'     0.68 / 0.16 from the normal distribution), allowing partial
 #'     inclusion of forages near a nutritional threshold. Forages with `NA`
 #'     SD values stay as a single (mean) group.
-#' @param biomass_unit Unit of `biomass` column. `"g"` (default) or `"kg"`.
-#' @param de_unit Unit of `de` column and `animal_de_req`. `"kj_g"` (default)
-#'   or `"kcal_g"`.
+#' @param biomass_unit Unit of `biomass` column (dry weight). `"g"` (default)
+#'   or `"kg"`.
+#' @param de_unit Unit of `de`, `sd_de`, and `animal_de_req`. `"kj_g"`
+#'   (default) or `"kcal_g"`. This is a label, not a conversion: `de`,
+#'   `sd_de`, and any `animal_de_req` you supply must already be in this
+#'   unit (1 kcal = 4.184 kJ). It only sets the default `animal_de_req` and
+#'   the unit of the energy columns in the output.
 #' @param dmi_unit Unit of `animal_dmi`. `"g_day"` (default) or `"kg_day"`.
-#' @param output_area_unit Unit for output biomass densities and animal days.
-#'   One of `"kg_ha"` (default), `"g_m2"`, `"g_900m2"`, `"kg_m2"`, or `"g_ha"`.
-#' @param area Scalar area in m^2 over which biomass was collected. If
+#' @param output_area_unit Unit for output biomass densities, and the area
+#'   that animal days refer to. One of `"kg_ha"` (default), `"g_m2"`,
+#'   `"g_900m2"`, `"kg_m2"`, or `"g_ha"`. Animal days are per hectare for
+#'   `"kg_ha"` and `"g_ha"`, per m^2 for `"g_m2"` and `"kg_m2"`, and per 900
+#'   m^2 (one 30-m pixel) for `"g_900m2"`. Biomass is rounded to 2 decimals,
+#'   or 5 for `"kg_m2"`.
+#' @param area Scalar total area in m^2 that each patch's biomass came from,
+#'   applied to every patch. If biomass is pooled across quadrats, use their
+#'   combined area; doubling the area halves every biomass result. If
 #'   supplied and `biomass_data` has an `area` column, the argument wins (with
 #'   warning). At least one of the two must be present.
 #' @param animal_de_req Minimum digestible energy concentration of the diet,
 #'   in units matching `de_unit`. Scalar or numeric vector. Default 11.5
-#'   (kJ/g, corresponding to a moderate-quality diet of roughly 60% dry
-#'   matter digestibility for a generalist herbivore). When `animal_de_req`
+#'   kJ/g, or 2.75 kcal/g when `de_unit = "kcal_g"` (corresponding to a
+#'   moderate-quality diet of roughly 60% dry matter digestibility for a
+#'   generalist herbivore). When `animal_de_req`
 #'   and `animal_dp_req` are both vectors they must be the same length, and
 #'   each pair (`animal_de_req[i]`, `animal_dp_req[i]`) is a separate LP
 #'   solve per patch, producing a separate row in `summary` and a separate
@@ -80,7 +98,7 @@
 #'     `mean_de_total`, `mean_dp_total`, `mean_de_suitable`,
 #'     `mean_dp_suitable`, `n_forages_used`, `limiting_constraint`. A
 #'     logical `infeasible` column is added only if at least one row was
-#'     infeasible.
+#'     infeasible. See Units below.
 #'   * `detail` -- a tibble with one row per forage per patch per
 #'     constraint pair (SD groups collapsed back to the biological forage).
 #'     Columns: `patch_id`, `de_req`, `dp_req`, `plant_id`, `plant_part` or
@@ -103,6 +121,22 @@
 #'     by the user.
 #'   * `warnings` -- a character vector of warning messages issued during
 #'     the call, or the string `"no warnings"` if none fired.
+#'
+#' @section Units:
+#' Units of the output columns:
+#' * Biomass (`total_biomass_available`, `suitable_biomass`,
+#'   `biomass_available`, `biomass_used`, `mean_total_biomass_per_area`,
+#'   `mean_suitable_biomass_per_area`): dry weight in `output_area_unit`.
+#' * `animal_days_per_area`: days one animal could feed on the suitable
+#'   biomass (above `min_total_biomass`), per hectare, m^2, or 900 m^2 as
+#'   set by `output_area_unit`.
+#' * Energy (`de_req`, `mean_de_total`, `mean_de_suitable`): `de_unit`, per
+#'   gram of dry matter.
+#' * Protein (`dp_req`, `mean_dp_total`, `mean_dp_suitable`): g/100 g of dry
+#'   matter.
+#' * `pct_suitable_biomass`: percent (0--100). `prop_used` (of the forage's
+#'   available biomass) and `prop_of_total` (of the diet): proportions
+#'   (0--1).
 #'
 #' @details
 #' This implementation follows the linear-programming formulation of Hanley
@@ -143,7 +177,7 @@ fresh <- function(
     dmi_unit = c('g_day', 'kg_day'),
     output_area_unit = c('kg_ha', 'g_m2', 'g_900m2', 'kg_m2', 'g_ha'),
     area = NULL,
-    animal_de_req = 11.5,
+    animal_de_req = if (de_unit == 'kcal_g') 2.75 else 11.5,
     animal_dp_req = 7.5,
     animal_dmi = NULL,
     max_any_forage_prop = 1,
@@ -583,7 +617,21 @@ fresh <- function(
         g_900m2 = 900
       )
 
-      #2) min_total_biomass is supplied in output_area_unit; convert to g/m^2
+      #2) factor from animal days per m^2 to days per output area; area only, since
+      # g_m2_to_out also converts grams to kilograms
+      m2_to_out <- switch(
+        output_area_unit,
+        g_m2 = 1,
+        kg_m2 = 1,
+        kg_ha = 10000,
+        g_ha = 10000,
+        g_900m2 = 900
+      )
+
+      #3) decimals kept in biomass columns; kg/m^2 values are small and need more
+      bio_digits <- if (output_area_unit == 'kg_m2') 5 else 2
+
+      #4) min_total_biomass is supplied in output_area_unit; convert to g/m^2
       min_total_g_m2 <- min_total_biomass / g_m2_to_out
 
       # ----------------------------------------------------------------------------------------------------------------------
@@ -618,11 +666,11 @@ fresh <- function(
 
           detail_rows[[length(detail_rows) + 1]] <- build_detail_row(
             patch_df, lp_res, de_req_k, dp_req_k, g_m2_to_out,
-            part_col, use_habitat
+            bio_digits, part_col, use_habitat
           )
           summary_rows[[length(summary_rows) + 1]] <- build_summary_row(
             patch_bio_df, patch_df, lp_res, de_req_k, dp_req_k,
-            g_m2_to_out, dmi_g_day, min_total_g_m2, pid
+            g_m2_to_out, m2_to_out, bio_digits, dmi_g_day, min_total_g_m2, pid
           )
           if (use_habitat) {
             used_rows[[length(used_rows) + 1]] <- data.frame(
@@ -658,7 +706,7 @@ fresh <- function(
       habitat_df <- if (use_habitat) {
         build_habitat_table(
           bio_df, detail_df, do.call(what = rbind, args = used_rows),
-          constraint_pairs, g_m2_to_out
+          constraint_pairs, g_m2_to_out, bio_digits
         )
       } else {
         NULL
@@ -953,6 +1001,8 @@ build_summary_row <- function(patch_bio_df,
                               de_req,
                               dp_req,
                               g_m2_to_out,
+                              m2_to_out,
+                              bio_digits,
                               dmi_g_day,
                               min_total_g_m2,
                               pid
@@ -964,7 +1014,7 @@ build_summary_row <- function(patch_bio_df,
 
   #1) biological forage level, all forages in patch
   total_bio_g_m2 <- sum(patch_bio_df$density_g_m2)
-  total_avail_out <- round(x = total_bio_g_m2 * g_m2_to_out, digits = 2)
+  total_avail_out <- round(x = total_bio_g_m2 * g_m2_to_out, digits = bio_digits)
 
   if (total_bio_g_m2 > 0) {
     mean_de_total <- round(
@@ -1004,7 +1054,7 @@ build_summary_row <- function(patch_bio_df,
   } else {
     #2) feasible solve: compute suitable biomass, weighted means, and animal days
     suitable_g_m2 <- sum(lp_res$x)
-    suitable_out <- round(x = suitable_g_m2 * g_m2_to_out, digits = 2)
+    suitable_out <- round(x = suitable_g_m2 * g_m2_to_out, digits = bio_digits)
     pct_suitable <- round(
       x = if (total_bio_g_m2 > 0) suitable_g_m2 / total_bio_g_m2 * 100
       else NA_real_,
@@ -1026,7 +1076,7 @@ build_summary_row <- function(patch_bio_df,
     }
     animal_days <- if (!is.na(dmi_g_day)) {
       adj_g_m2 <- max(suitable_g_m2 - min_total_g_m2, 0)
-      round(x = (adj_g_m2 / dmi_g_day) * g_m2_to_out, digits = 2)
+      round(x = (adj_g_m2 / dmi_g_day) * m2_to_out, digits = 2)
     } else {
       NA_real_
     }
@@ -1062,6 +1112,7 @@ build_detail_row <- function(patch_df,
                              de_req,
                              dp_req,
                              g_m2_to_out,
+                             bio_digits,
                              part_col,
                              use_habitat
 ) {
@@ -1088,16 +1139,16 @@ build_detail_row <- function(patch_df,
   # ----------------------------------------------------------------------------------------------------------------------
 
   #1) convert available and used biomass to output units
-  agg$biomass_available <- round(x = agg$density_group_g_m2 * g_m2_to_out, digits = 2)
-  agg$biomass_used <- round(x = agg$x_used * g_m2_to_out, digits = 2)
+  agg$biomass_available <- round(x = agg$density_group_g_m2 * g_m2_to_out, digits = bio_digits)
+  agg$biomass_used <- round(x = agg$x_used * g_m2_to_out, digits = bio_digits)
 
   total_used_g_m2 <- if (lp_res$infeasible) NA_real_ else sum(lp_res$x)
 
-  #2) proportion of each forage's availability used
+  #2) proportion of each forage's availability used, from unrounded values
   agg$prop_used <- round(x = ifelse(
-    test = is.na(agg$biomass_used) | agg$biomass_available == 0,
+    test = is.na(agg$x_used) | agg$density_group_g_m2 == 0,
     yes = NA_real_,
-    no = agg$biomass_used / agg$biomass_available
+    no = agg$x_used / agg$density_group_g_m2
   ), digits = 2)
 
   #3) proportion of total diet drawn from each forage
@@ -1149,6 +1200,7 @@ build_detail_row <- function(patch_df,
 #'   constraint_pairs), habitat_type, de_adj, dp_adj, used_g_m2.
 #' @param constraint_pairs Data frame with de_req and dp_req columns.
 #' @param g_m2_to_out Conversion factor from g/m^2 to output area unit.
+#' @param bio_digits Decimals kept in the biomass columns.
 #'
 #' @keywords internal
 #' @noRd
@@ -1157,7 +1209,8 @@ build_habitat_table <- function(bio_df,
                                 detail_df,
                                 used_df,
                                 constraint_pairs,
-                                g_m2_to_out
+                                g_m2_to_out,
+                                bio_digits
 ) {
 
   # ----------------------------------------------------------------------------------------------------------------------
@@ -1197,7 +1250,7 @@ build_habitat_table <- function(bio_df,
       if (w > 0) sum(d$dp * d$density_g_m2) / w else NA_real_
     }, FUN.VALUE = numeric(1))
 
-    mean_total_bio <- round(x = mean(total_bio_per_patch), digits = 2)
+    mean_total_bio <- round(x = mean(total_bio_per_patch), digits = bio_digits)
     mean_de_total <- round(x = mean(x = wt_de_total_per_patch, na.rm = T), digits = 2)
     mean_dp_total <- round(x = mean(x = wt_dp_total_per_patch, na.rm = T), digits = 2)
 
@@ -1244,7 +1297,7 @@ build_habitat_table <- function(bio_df,
         if (!is.na(w) && w > 1e-9) sum(d$dp_adj * d$used_g_m2) / w else NA_real_
       }, FUN.VALUE = numeric(1))
 
-      mean_suit_bio <- round(x = mean(x = suit_per_patch, na.rm = T), digits = 2)
+      mean_suit_bio <- round(x = mean(x = suit_per_patch, na.rm = T), digits = bio_digits)
       mean_de_suitable <- round(x = mean(x = wt_de_suit_per_patch, na.rm = T), digits = 2)
       mean_dp_suitable <- round(x = mean(x = wt_dp_suit_per_patch, na.rm = T), digits = 2)
 

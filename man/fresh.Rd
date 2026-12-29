@@ -12,7 +12,7 @@ fresh(
   dmi_unit = c("g_day", "kg_day"),
   output_area_unit = c("kg_ha", "g_m2", "g_900m2", "kg_m2", "g_ha"),
   area = NULL,
-  animal_de_req = 11.5,
+  animal_de_req = if (de_unit == "kcal_g") 2.75 else 11.5,
   animal_dp_req = 7.5,
   animal_dmi = NULL,
   max_any_forage_prop = 1,
@@ -23,7 +23,9 @@ fresh(
 \arguments{
 \item{biomass_data}{Long-format data frame with one row per forage per
 patch.
-Required columns: \code{plant_id} (character), \code{biomass} (numeric).
+Required columns: \code{plant_id} (character), \code{biomass} (numeric, dry
+weight in \code{biomass_unit}; the total collected over the patch's \code{area},
+not a density).
 Optional columns:
 \itemize{
 \item \code{patch_id} (character or factor) -- groups rows into patches; one LP
@@ -33,9 +35,12 @@ patch and a warning is issued.
 into parts with different nutritional values (e.g., leaves vs.
 twigs). Must match the column name used in \code{nutrition_data}. If
 absent in both tables, the join uses \code{plant_id} only.
-\item \code{area} (numeric, m^2) -- area over which biomass was collected. Must
-be constant within a patch. Overridden by the \code{area} argument if
-both are supplied.
+\item \code{area} (numeric, m^2) -- total area the patch's biomass came from.
+Must be constant within a patch. If biomass is pooled across
+quadrats, use their combined area (e.g., 5 for five 1-m^2 quadrats).
+Biomass density is \code{biomass / area}, so doubling the area halves
+every biomass result. Overridden by the \code{area} argument if both are
+supplied.
 \item \code{habitat_type} (integer, factor, or character) -- habitat
 classification for each row. If present, a \verb{$habitat} element is
 added to the output with per-habitat-type summaries averaged across
@@ -43,38 +48,51 @@ patches. Also propagated to the \verb{$detail} output as a column.
 }}
 
 \item{nutrition_data}{Lookup data frame, one row per plant_id (and part).
-Required columns: \code{plant_id} (character), \code{de} (numeric), \code{dp}
-(numeric), \code{diet_proportion} (numeric, 0--1).
+Required columns: \code{plant_id} (character), \code{de} (numeric, digestible
+energy in \code{de_unit}), \code{dp} (numeric, digestible protein in g/100 g of
+dry matter), \code{diet_proportion} (numeric, 0--1).
 Optional columns:
 \itemize{
 \item \code{plant_part} or \code{plant_phenology} (character) -- must match the
 column name used in \code{biomass_data}.
 \item \code{sd_de} and \code{sd_dp} (numeric) -- standard deviations of \code{de} and
-\code{dp}. Both must be present or neither. If present, each forage is
+\code{dp}, in the same units as \code{de} (\code{de_unit}) and \code{dp} (g/100 g).
+Both must be present or neither. If present, each forage is
 expanded into low/mid/high SD groups in the LP (proportions 0.16 /
 0.68 / 0.16 from the normal distribution), allowing partial
 inclusion of forages near a nutritional threshold. Forages with \code{NA}
 SD values stay as a single (mean) group.
 }}
 
-\item{biomass_unit}{Unit of \code{biomass} column. \code{"g"} (default) or \code{"kg"}.}
+\item{biomass_unit}{Unit of \code{biomass} column (dry weight). \code{"g"} (default)
+or \code{"kg"}.}
 
-\item{de_unit}{Unit of \code{de} column and \code{animal_de_req}. \code{"kj_g"} (default)
-or \code{"kcal_g"}.}
+\item{de_unit}{Unit of \code{de}, \code{sd_de}, and \code{animal_de_req}. \code{"kj_g"}
+(default) or \code{"kcal_g"}. This is a label, not a conversion: \code{de},
+\code{sd_de}, and any \code{animal_de_req} you supply must already be in this
+unit (1 kcal = 4.184 kJ). It only sets the default \code{animal_de_req} and
+the unit of the energy columns in the output.}
 
 \item{dmi_unit}{Unit of \code{animal_dmi}. \code{"g_day"} (default) or \code{"kg_day"}.}
 
-\item{output_area_unit}{Unit for output biomass densities and animal days.
-One of \code{"kg_ha"} (default), \code{"g_m2"}, \code{"g_900m2"}, \code{"kg_m2"}, or \code{"g_ha"}.}
+\item{output_area_unit}{Unit for output biomass densities, and the area
+that animal days refer to. One of \code{"kg_ha"} (default), \code{"g_m2"},
+\code{"g_900m2"}, \code{"kg_m2"}, or \code{"g_ha"}. Animal days are per hectare for
+\code{"kg_ha"} and \code{"g_ha"}, per m^2 for \code{"g_m2"} and \code{"kg_m2"}, and per 900
+m^2 (one 30-m pixel) for \code{"g_900m2"}. Biomass is rounded to 2 decimals,
+or 5 for \code{"kg_m2"}.}
 
-\item{area}{Scalar area in m^2 over which biomass was collected. If
+\item{area}{Scalar total area in m^2 that each patch's biomass came from,
+applied to every patch. If biomass is pooled across quadrats, use their
+combined area; doubling the area halves every biomass result. If
 supplied and \code{biomass_data} has an \code{area} column, the argument wins (with
 warning). At least one of the two must be present.}
 
 \item{animal_de_req}{Minimum digestible energy concentration of the diet,
 in units matching \code{de_unit}. Scalar or numeric vector. Default 11.5
-(kJ/g, corresponding to a moderate-quality diet of roughly 60\% dry
-matter digestibility for a generalist herbivore). When \code{animal_de_req}
+kJ/g, or 2.75 kcal/g when \code{de_unit = "kcal_g"} (corresponding to a
+moderate-quality diet of roughly 60\% dry matter digestibility for a
+generalist herbivore). When \code{animal_de_req}
 and \code{animal_dp_req} are both vectors they must be the same length, and
 each pair (\code{animal_de_req[i]}, \code{animal_dp_req[i]}) is a separate LP
 solve per patch, producing a separate row in \code{summary} and a separate
@@ -115,7 +133,7 @@ Columns: \code{patch_id}, \code{de_req}, \code{dp_req}, \code{total_biomass_avai
 \code{mean_de_total}, \code{mean_dp_total}, \code{mean_de_suitable},
 \code{mean_dp_suitable}, \code{n_forages_used}, \code{limiting_constraint}. A
 logical \code{infeasible} column is added only if at least one row was
-infeasible.
+infeasible. See Units below.
 \item \code{detail} -- a tibble with one row per forage per patch per
 constraint pair (SD groups collapsed back to the biological forage).
 Columns: \code{patch_id}, \code{de_req}, \code{dp_req}, \code{plant_id}, \code{plant_part} or
@@ -166,6 +184,26 @@ column added to the summary.
 \code{output_area_unit} rather than fixed at kg/ha.
 }
 }
+\section{Units}{
+
+Units of the output columns:
+\itemize{
+\item Biomass (\code{total_biomass_available}, \code{suitable_biomass},
+\code{biomass_available}, \code{biomass_used}, \code{mean_total_biomass_per_area},
+\code{mean_suitable_biomass_per_area}): dry weight in \code{output_area_unit}.
+\item \code{animal_days_per_area}: days one animal could feed on the suitable
+biomass (above \code{min_total_biomass}), per hectare, m^2, or 900 m^2 as
+set by \code{output_area_unit}.
+\item Energy (\code{de_req}, \code{mean_de_total}, \code{mean_de_suitable}): \code{de_unit}, per
+gram of dry matter.
+\item Protein (\code{dp_req}, \code{mean_dp_total}, \code{mean_dp_suitable}): g/100 g of dry
+matter.
+\item \code{pct_suitable_biomass}: percent (0--100). \code{prop_used} (of the forage's
+available biomass) and \code{prop_of_total} (of the diet): proportions
+(0--1).
+}
+}
+
 \references{
 Hanley, T.A.; Spalinger, D.E.; Mock, K.J.; Weaver, O.L.; Harris, G.M. 2012.
 Forage resource evaluation system for habitat--deer: an interactive deer
