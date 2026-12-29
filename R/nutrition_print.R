@@ -9,13 +9,12 @@
 #' @export
 
 format.fresh_output <- function(x, ...) {
-  n_patches <- nrow(x$summary)
-  n_forages <- nrow(x$detail)
+  n_out <- count_fresh_output(x)
   area_unit <- x$inputs$output_area_unit
   paste0(
     'FRESH output [',
-    n_patches, ' patch(es), ',
-    n_forages, ' forage(s), ',
+    n_out$patches, ' patch(es), ',
+    n_out$forages, ' forage(s), ',
     'unit: ', area_unit,
     ']'
   )
@@ -33,11 +32,30 @@ format.fresh_output <- function(x, ...) {
 #' @export
 
 print.fresh_output <- function(x, ...) {
+  n_out <- count_fresh_output(x)
   cat('FRESH output\n')
-  cat('  Patches  :', nrow(x$summary), '\n')
-  cat('  Forages  :', nrow(x$detail), '\n')
+  cat('  Patches  :', n_out$patches, '\n')
+  cat('  Forages  :', n_out$forages, '\n')
   cat('  Area unit:', x$inputs$output_area_unit, '\n')
   cat('\n$summary:\n')
   print(x$summary)
   invisible(x)
+}
+
+
+#' Count the patches and forages in a fresh_output object. Each part or
+#' phenology of a plant counts as its own forage.
+#'
+#' @keywords internal
+#' @noRd
+
+count_fresh_output <- function(x) {
+  forage_cols <- intersect(
+    x = c('plant_id', 'plant_part', 'plant_phenology'),
+    y = names(x$detail)
+  )
+  list(
+    patches = length(unique(x$summary$patch_id)),
+    forages = nrow(unique(as.data.frame(x$detail)[, forage_cols, drop = F]))
+  )
 }

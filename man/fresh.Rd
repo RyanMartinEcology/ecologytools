@@ -51,11 +51,15 @@ patches. Also propagated to the \verb{$detail} output as a column.
 Required columns: \code{plant_id} (character), \code{de} (numeric, digestible
 energy in \code{de_unit}), \code{dp} (numeric, digestible protein in g/100 g of
 dry matter), \code{diet_proportion} (numeric, 0--1, the largest share of the
-diet the forage can make up, combined across its SD groups). This is a
-cap, not the share observed in the diet: 1 means no cap, and 0 leaves
-the forage out. If the caps of the forages in a patch add up to less
-than 1, suitable biomass is 0, because those forages cannot make up a
-whole diet.
+diet the plant can make up). This is a cap, not the share observed in
+the diet: 1 means no cap, and 0 leaves the plant out. The cap applies
+to the whole plant (\code{plant_id}), adding up all of its parts or
+phenologies and SD groups. If a plant's rows have different caps, each
+part or phenology is held to its own cap and the plant's total to the
+largest one in \code{nutrition_data}. If the caps of the plants in a patch
+add up to less than 1, suitable biomass is 0, because those plants
+cannot make up a whole diet. The function stops if \code{diet_proportion}
+is blank (\code{NA}), below 0, or above 1 for any forage in \code{biomass_data}.
 Optional columns:
 \itemize{
 \item \code{plant_part} or \code{plant_phenology} (character) -- must match the
@@ -65,8 +69,15 @@ column name used in \code{biomass_data}.
 Both must be present or neither. If present, each forage is
 expanded into low/mid/high SD groups in the LP (proportions 0.16 /
 0.68 / 0.16 from the normal distribution), allowing partial
-inclusion of forages near a nutritional threshold. Forages with \code{NA}
-SD values stay as a single (mean) group.
+inclusion of forages near a nutritional threshold. The mid group
+sits at the mean. The low and high groups sit at the average of the
+forage in their tails, about 1.53 SD below and above the mean, with
+values below 0 set to 0. The groups assume that energy and protein
+vary together: the high group gets both the high \code{de} and the high
+\code{dp}, and the low group gets both low values. If they do not vary
+together within a forage, suitable biomass can be too high when both
+requirements are limiting. Forages with \code{NA} SD values stay as a
+single (mean) group.
 }}
 
 \item{biomass_unit}{Unit of \code{biomass} column (dry weight). \code{"g"} (default)
@@ -101,7 +112,8 @@ generalist herbivore). When \code{animal_de_req}
 and \code{animal_dp_req} are both vectors they must be the same length, and
 each pair (\code{animal_de_req[i]}, \code{animal_dp_req[i]}) is a separate LP
 solve per patch, producing a separate row in \code{summary} and a separate
-set of rows in \code{detail}. If one is scalar and the other is a vector,
+set of rows in \code{detail}. A pair given more than once is solved
+once, with a warning. If one is scalar and the other is a vector,
 the scalar is recycled to match the vector's length.}
 
 \item{animal_dp_req}{Minimum digestible protein concentration of the
@@ -114,9 +126,10 @@ for a medium-sized cervid).}
 Optional; if \code{NULL}, \code{animal_days_per_area} in the output is \code{NA}.}
 
 \item{max_any_forage_prop}{Scalar in [0, 1]. Caps the proportion of any
-single forage (summed across SD groups) in the diet. Intended to enforce
-dietary diversity for generalist herbivores that cannot tolerate any
-single forage dominating their diet. Default 1 (no effect).}
+single plant (\code{plant_id}, summed across its parts or phenologies and SD
+groups) in the diet. Intended to enforce dietary diversity for
+generalist herbivores that cannot tolerate any single plant dominating
+their diet. Default 1 (no effect).}
 
 \item{min_total_biomass}{Scalar >= 0, in \code{output_area_unit}. Subtracted
 from total suitable biomass before computing animal days. Acts as a
@@ -138,7 +151,9 @@ Columns: \code{patch_id}, \code{de_req}, \code{dp_req}, \code{total_biomass_avai
 \code{mean_de_total}, \code{mean_dp_total}, \code{mean_de_suitable},
 \code{mean_dp_suitable}, \code{n_forages_used}, \code{limiting_constraint}. A
 logical \code{infeasible} column is added only if at least one row was
-infeasible. See Units below.
+infeasible. \code{n_forages_used} counts the forages that the function
+selected some of, with each part or phenology of a plant counted
+separately. See Units below.
 \item \code{detail} -- a tibble with one row per forage per patch per
 constraint pair (SD groups collapsed back to the biological forage).
 Columns: \code{patch_id}, \code{de_req}, \code{dp_req}, \code{plant_id}, \code{plant_part} or
@@ -162,6 +177,22 @@ by the user.
 \item \code{warnings} -- a character vector of warning messages issued during
 the call, or the string \code{"no warnings"} if none fired.
 }
+
+\code{limiting_constraint} names what limited suitable biomass in a patch:
+\itemize{
+\item \code{biomass}: all the forage was used, or no diet met the requirements and
+suitable biomass is 0.
+\item \code{de}: the diet is right at the energy requirement.
+\item \code{dp}: the diet is right at the protein requirement.
+\item \code{diet_cap}: a plant, or one of its phenologies or parts, is at its
+largest allowed share.
+}
+
+If more than one applies, the first in this order is shown.
+
+If no diet in a patch meets both requirements, suitable biomass is 0.
+Suitable biomass is \code{NA} only if the solver fails on a patch, and an
+\code{infeasible} column is then added to the summary.
 }
 \description{
 Computes the maximum suitable forage biomass that meets minimum digestible
@@ -182,13 +213,28 @@ Each \code{patch_id} is solved independently.
 the low/mid/high SD groups (0.16 / 0.68 / 0.16) rather than the equal
 thirds (1/3 / 1/3 / 1/3) used by Hanley et al. The probability-based
 discretization is statistically consistent with the assumption of
-normality implied by reporting SDs in the first place.
-\item Infeasible LP solves return \code{NA} rather than 0, with an \code{infeasible}
-column added to the summary.
+normality implied by reporting SDs in the first place. The low and
+high groups take the average value of their tails, about 1.53 SD from
+the mean, and the mid group takes the mean.
 \item \code{min_total_biomass} is specified in the user's chosen
 \code{output_area_unit} rather than fixed at kg/ha.
 }
 }
+\section{Input checks}{
+
+The function stops and names the rows if any of these are found:
+\itemize{
+\item In \code{biomass_data}: missing or negative \code{biomass} (0 is fine), or a
+missing \code{plant_part}, \code{plant_phenology}, or \code{habitat_type} when that
+column is present. Empty text counts as missing.
+\item In \code{nutrition_data}: missing or negative \code{de} or \code{dp}, negative \code{sd_de}
+or \code{sd_dp} (\code{NA} is fine), or a \code{diet_proportion} that is missing or
+outside 0 to 1. Only rows that \code{biomass_data} uses are checked. A
+missing \code{plant_part} or \code{plant_phenology} stops the function for any
+plant in \code{biomass_data}.
+}
+}
+
 \section{Units}{
 
 Units of the output columns:

@@ -81,7 +81,7 @@ nutrition_data <- data.frame(
   plant_id = c("Vaccinium", "Carex", "Salix"),
   de = c(12.5, 9.8, 11.2), # kJ/g
   dp = c(9.0, 5.5, 8.1), # g / 100 g
-  diet_proportion = c(0.5, 0.3, 0.2)
+  diet_proportion = c(0.7, 0.4, 0.4)
 )
 
 result <- fresh(

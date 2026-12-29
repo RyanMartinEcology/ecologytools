@@ -31,11 +31,15 @@
 #'   Required columns: `plant_id` (character), `de` (numeric, digestible
 #'   energy in `de_unit`), `dp` (numeric, digestible protein in g/100 g of
 #'   dry matter), `diet_proportion` (numeric, 0--1, the largest share of the
-#'   diet the forage can make up, combined across its SD groups). This is a
-#'   cap, not the share observed in the diet: 1 means no cap, and 0 leaves
-#'   the forage out. If the caps of the forages in a patch add up to less
-#'   than 1, suitable biomass is 0, because those forages cannot make up a
-#'   whole diet.
+#'   diet the plant can make up). This is a cap, not the share observed in
+#'   the diet: 1 means no cap, and 0 leaves the plant out. The cap applies
+#'   to the whole plant (`plant_id`), adding up all of its parts or
+#'   phenologies and SD groups. If a plant's rows have different caps, each
+#'   part or phenology is held to its own cap and the plant's total to the
+#'   largest one in `nutrition_data`. If the caps of the plants in a patch
+#'   add up to less than 1, suitable biomass is 0, because those plants
+#'   cannot make up a whole diet. The function stops if `diet_proportion`
+#'   is blank (`NA`), below 0, or above 1 for any forage in `biomass_data`.
 #'   Optional columns:
 #'   * `plant_part` or `plant_phenology` (character) -- must match the
 #'     column name used in `biomass_data`.
@@ -44,8 +48,15 @@
 #'     Both must be present or neither. If present, each forage is
 #'     expanded into low/mid/high SD groups in the LP (proportions 0.16 /
 #'     0.68 / 0.16 from the normal distribution), allowing partial
-#'     inclusion of forages near a nutritional threshold. Forages with `NA`
-#'     SD values stay as a single (mean) group.
+#'     inclusion of forages near a nutritional threshold. The mid group
+#'     sits at the mean. The low and high groups sit at the average of the
+#'     forage in their tails, about 1.53 SD below and above the mean, with
+#'     values below 0 set to 0. The groups assume that energy and protein
+#'     vary together: the high group gets both the high `de` and the high
+#'     `dp`, and the low group gets both low values. If they do not vary
+#'     together within a forage, suitable biomass can be too high when both
+#'     requirements are limiting. Forages with `NA` SD values stay as a
+#'     single (mean) group.
 #' @param biomass_unit Unit of `biomass` column (dry weight). `"g"` (default)
 #'   or `"kg"`.
 #' @param de_unit Unit of `de`, `sd_de`, and `animal_de_req`. `"kj_g"`
@@ -73,7 +84,8 @@
 #'   and `animal_dp_req` are both vectors they must be the same length, and
 #'   each pair (`animal_de_req[i]`, `animal_dp_req[i]`) is a separate LP
 #'   solve per patch, producing a separate row in `summary` and a separate
-#'   set of rows in `detail`. If one is scalar and the other is a vector,
+#'   set of rows in `detail`. A pair given more than once is solved
+#'   once, with a warning. If one is scalar and the other is a vector,
 #'   the scalar is recycled to match the vector's length.
 #' @param animal_dp_req Minimum digestible protein concentration of the
 #'   diet, in g/100g of dry matter. Scalar or numeric vector; recycling and
@@ -83,9 +95,10 @@
 #' @param animal_dmi Daily dry matter intake, in units matching `dmi_unit`.
 #'   Optional; if `NULL`, `animal_days_per_area` in the output is `NA`.
 #' @param max_any_forage_prop Scalar in \[0, 1\]. Caps the proportion of any
-#'   single forage (summed across SD groups) in the diet. Intended to enforce
-#'   dietary diversity for generalist herbivores that cannot tolerate any
-#'   single forage dominating their diet. Default 1 (no effect).
+#'   single plant (`plant_id`, summed across its parts or phenologies and SD
+#'   groups) in the diet. Intended to enforce dietary diversity for
+#'   generalist herbivores that cannot tolerate any single plant dominating
+#'   their diet. Default 1 (no effect).
 #' @param min_total_biomass Scalar >= 0, in `output_area_unit`. Subtracted
 #'   from total suitable biomass before computing animal days. Acts as a
 #'   foraging efficiency floor: below some biomass density, herbivores cannot
@@ -103,7 +116,9 @@
 #'     `mean_de_total`, `mean_dp_total`, `mean_de_suitable`,
 #'     `mean_dp_suitable`, `n_forages_used`, `limiting_constraint`. A
 #'     logical `infeasible` column is added only if at least one row was
-#'     infeasible. See Units below.
+#'     infeasible. `n_forages_used` counts the forages that the function
+#'     selected some of, with each part or phenology of a plant counted
+#'     separately. See Units below.
 #'   * `detail` -- a tibble with one row per forage per patch per
 #'     constraint pair (SD groups collapsed back to the biological forage).
 #'     Columns: `patch_id`, `de_req`, `dp_req`, `plant_id`, `plant_part` or
@@ -126,6 +141,31 @@
 #'     by the user.
 #'   * `warnings` -- a character vector of warning messages issued during
 #'     the call, or the string `"no warnings"` if none fired.
+#'
+#' `limiting_constraint` names what limited suitable biomass in a patch:
+#' * `biomass`: all the forage was used, or no diet met the requirements and
+#'   suitable biomass is 0.
+#' * `de`: the diet is right at the energy requirement.
+#' * `dp`: the diet is right at the protein requirement.
+#' * `diet_cap`: a plant, or one of its phenologies or parts, is at its
+#'   largest allowed share.
+#'
+#' If more than one applies, the first in this order is shown.
+#'
+#' If no diet in a patch meets both requirements, suitable biomass is 0.
+#' Suitable biomass is `NA` only if the solver fails on a patch, and an
+#' `infeasible` column is then added to the summary.
+#'
+#' @section Input checks:
+#' The function stops and names the rows if any of these are found:
+#' * In `biomass_data`: missing or negative `biomass` (0 is fine), or a
+#'   missing `plant_part`, `plant_phenology`, or `habitat_type` when that
+#'   column is present. Empty text counts as missing.
+#' * In `nutrition_data`: missing or negative `de` or `dp`, negative `sd_de`
+#'   or `sd_dp` (`NA` is fine), or a `diet_proportion` that is missing or
+#'   outside 0 to 1. Only rows that `biomass_data` uses are checked. A
+#'   missing `plant_part` or `plant_phenology` stops the function for any
+#'   plant in `biomass_data`.
 #'
 #' @section Units:
 #' Units of the output columns:
@@ -156,9 +196,9 @@
 #'   the low/mid/high SD groups (0.16 / 0.68 / 0.16) rather than the equal
 #'   thirds (1/3 / 1/3 / 1/3) used by Hanley et al. The probability-based
 #'   discretization is statistically consistent with the assumption of
-#'   normality implied by reporting SDs in the first place.
-#' * Infeasible LP solves return `NA` rather than 0, with an `infeasible`
-#'   column added to the summary.
+#'   normality implied by reporting SDs in the first place. The low and
+#'   high groups take the average value of their tails, about 1.53 SD from
+#'   the mean, and the mid group takes the mean.
 #' * `min_total_biomass` is specified in the user's chosen
 #'   `output_area_unit` rather than fixed at kg/ha.
 #'
@@ -258,7 +298,21 @@ fresh <- function(
         }
       }
 
-      #5) require a scalar diversity cap in [0, 1]
+      #5) solve each requirement pair once, keeping the first of any repeats
+      repeated <- duplicated(data.frame(de = animal_de_req, dp = animal_dp_req))
+      if (any(repeated)) {
+        pair_names <- paste0('(', animal_de_req, ', ', animal_dp_req, ')')
+        warning(
+          'These (`animal_de_req`, `animal_dp_req`) pairs were given more than ',
+          'once and will be solved once: ',
+          paste(unique(pair_names[repeated]), collapse = ', '), '.',
+          call. = F
+        )
+        animal_de_req <- animal_de_req[!repeated]
+        animal_dp_req <- animal_dp_req[!repeated]
+      }
+
+      #6) require a scalar diversity cap in [0, 1]
       if (length(max_any_forage_prop) != 1 ||
           !is.numeric(max_any_forage_prop) ||
           is.na(max_any_forage_prop) ||
@@ -268,7 +322,7 @@ fresh <- function(
              call. = F)
       }
 
-      #6) require a non-negative scalar biomass floor
+      #7) require a non-negative scalar biomass floor
       if (length(min_total_biomass) != 1 ||
           !is.numeric(min_total_biomass) ||
           is.na(min_total_biomass) ||
@@ -277,7 +331,7 @@ fresh <- function(
              call. = F)
       }
 
-      #7) require a positive scalar area when supplied
+      #8) require a positive scalar area when supplied
       if (!is.null(area)) {
         if (length(area) != 1 || !is.numeric(area) ||
             is.na(area) || area <= 0) {
@@ -286,7 +340,7 @@ fresh <- function(
         }
       }
 
-      #8) require a positive scalar dry matter intake when supplied
+      #9) require a positive scalar dry matter intake when supplied
       if (!is.null(animal_dmi)) {
         if (length(animal_dmi) != 1 || !is.numeric(animal_dmi) ||
             is.na(animal_dmi) || animal_dmi <= 0) {
@@ -431,6 +485,10 @@ fresh <- function(
         )
       }
 
+      #10) treat factor plant names as text, so levels with no rows have no effect
+      biomass_data$plant_id <- as.character(biomass_data$plant_id)
+      nutrition_data$plant_id <- as.character(nutrition_data$plant_id)
+
       # ----------------------------------------------------------------------------------------------------------------------
       # patch id handling
       # ----------------------------------------------------------------------------------------------------------------------
@@ -457,6 +515,39 @@ fresh <- function(
         biomass_data$patch_id[is.na(biomass_data$patch_id)] <- 'unknown'
       }
 
+      #2) drop factor levels with no rows, so patches filtered out beforehand are
+      # skipped
+      if (is.factor(biomass_data$patch_id)) {
+        biomass_data$patch_id <- droplevels(biomass_data$patch_id)
+      }
+
+      # ----------------------------------------------------------------------------------------------------------------------
+      # missing part/phenology check
+      # ----------------------------------------------------------------------------------------------------------------------
+
+      #1) error on blank parts or phenologies, in biomass_data and in the
+      # nutrition_data rows of plants that biomass_data uses
+      if (!is.null(part_col)) {
+        bad_part <- is_blank(biomass_data[[part_col]])
+        if (any(bad_part)) {
+          stop_rows(
+            paste0('`', part_col, '` is missing (NA or empty) in these ',
+                   '`biomass_data` rows:'),
+            biomass_data[bad_part, c('patch_id', join_keys), drop = F]
+          )
+        }
+        bad_part <- is_blank(nutrition_data[[part_col]]) &
+          as.character(nutrition_data$plant_id) %in%
+          as.character(biomass_data$plant_id)
+        if (any(bad_part)) {
+          stop_rows(
+            paste0('`', part_col, '` is missing (NA or empty) in these ',
+                   '`nutrition_data` rows:'),
+            nutrition_data[bad_part, join_keys, drop = F]
+          )
+        }
+      }
+
       # ----------------------------------------------------------------------------------------------------------------------
       # anti-join check
       # ----------------------------------------------------------------------------------------------------------------------
@@ -480,6 +571,77 @@ fresh <- function(
           msg <- paste0(msg, '\n(... ', n_unmatched - 20, ' more rows)')
         }
         stop(msg, call. = F)
+      }
+
+      # ----------------------------------------------------------------------------------------------------------------------
+      # diet proportion check
+      # ----------------------------------------------------------------------------------------------------------------------
+
+      #1) error on blank or out-of-range caps, only for forages in biomass_data
+      used <- n_key %in% b_key
+      cap <- nutrition_data$diet_proportion
+      bad_cap <- used & (is.na(cap) | cap < 0 | cap > 1)
+      if (any(bad_cap)) {
+        stop_rows(
+          paste0(
+            '`diet_proportion` must be between 0 and 1, and not blank (NA), for ',
+            'every forage in `biomass_data`. Use 1 for no cap and 0 to leave a ',
+            'forage out. Fix these `nutrition_data` rows:'
+          ),
+          nutrition_data[bad_cap, c(join_keys, 'diet_proportion'), drop = F]
+        )
+      }
+
+      # ----------------------------------------------------------------------------------------------------------------------
+      # missing and negative value checks
+      # ----------------------------------------------------------------------------------------------------------------------
+
+      #1) error on missing or negative biomass (zero is fine)
+      bad_bio <- is.na(biomass_data$biomass) | biomass_data$biomass < 0
+      if (any(bad_bio)) {
+        stop_rows(
+          '`biomass` is missing (NA) or negative in these `biomass_data` rows:',
+          biomass_data[bad_bio, c('patch_id', join_keys, 'biomass'), drop = F]
+        )
+      }
+
+      #2) error on missing or negative de/dp, only for forages in biomass_data
+      bad_nut <- used & (
+        is.na(nutrition_data$de) | nutrition_data$de < 0 |
+          is.na(nutrition_data$dp) | nutrition_data$dp < 0
+      )
+      if (any(bad_nut)) {
+        stop_rows(
+          '`de` or `dp` is missing (NA) or negative in these `nutrition_data` rows:',
+          nutrition_data[bad_nut, c(join_keys, 'de', 'dp'), drop = F]
+        )
+      }
+
+      #3) error on negative SDs; a blank SD keeps the forage as a single group
+      sd_cols <- intersect(x = c('sd_de', 'sd_dp'), y = names(nutrition_data))
+      bad_sd <- used & rowSums(
+        x = as.data.frame(nutrition_data)[, sd_cols, drop = F] < 0, na.rm = T
+      ) > 0
+      if (any(bad_sd)) {
+        stop_rows(
+          '`sd_de` or `sd_dp` is negative in these `nutrition_data` rows:',
+          nutrition_data[bad_sd, c(join_keys, sd_cols), drop = F]
+        )
+      }
+
+      # ----------------------------------------------------------------------------------------------------------------------
+      # missing habitat type check
+      # ----------------------------------------------------------------------------------------------------------------------
+
+      #1) error on blank habitat types when the column is present
+      if ('habitat_type' %in% names(biomass_data)) {
+        bad_hab <- is_blank(biomass_data$habitat_type)
+        if (any(bad_hab)) {
+          stop_rows(
+            '`habitat_type` is missing (NA or empty) in these `biomass_data` rows:',
+            biomass_data[bad_hab, c('patch_id', join_keys, 'habitat_type'), drop = F]
+          )
+        }
       }
 
       # ----------------------------------------------------------------------------------------------------------------------
@@ -598,14 +760,25 @@ fresh <- function(
         paste(joined$plant_id, joined[[part_col]], sep = '__')
       }
 
-      #6) bio_df: one row per patch x forage at the biological level (pre-SD
+      #6) cap on each whole plant: the largest diet_proportion among its rows in
+      # nutrition_data, so it does not depend on which parts or phenologies a
+      # patch happens to list; blank or out-of-range rows left here are unused
+      valid_cap <- !is.na(cap) & cap >= 0 & cap <= 1
+      plant_cap <- tapply(
+        X = cap[valid_cap],
+        INDEX = as.character(nutrition_data$plant_id)[valid_cap],
+        FUN = max
+      )
+      joined$plant_cap <- as.numeric(plant_cap[as.character(joined$plant_id)])
+
+      #7) bio_df: one row per patch x forage at the biological level (pre-SD
       # expansion), used for total-biomass weighted mean DE/DP in summary and
       # habitat outputs; keep habitat_type if present
       bio_keep <- c('patch_id', 'forage_id', 'density_g_m2', 'de', 'dp',
                     if (use_habitat) 'habitat_type')
       bio_df <- joined[, bio_keep, drop = F]
 
-      #7) expand into SD groups (or pass through unchanged)
+      #8) expand into SD groups (or pass through unchanged)
       expanded <- expand_sd_groups(joined, use_variation)
 
       # ----------------------------------------------------------------------------------------------------------------------
@@ -771,10 +944,47 @@ fresh <- function(
 # internal helpers
 # ----------------------------------------------------------------------------------------------------------------------
 
+#' Flag missing values: NA, or text that is empty or only spaces.
+#'
+#' @keywords internal
+#' @noRd
+
+is_blank <- function(x) {
+  is.na(x) | !nzchar(trimws(as.character(x)))
+}
+
+
+#' Stop and list the problem rows: the first 20, then a count of the rest. R
+#' cuts printed errors off at 1,000 characters by default, so that limit (and
+#' the print width) is raised while the message prints, then restored.
+#'
+#' @keywords internal
+#' @noRd
+
+stop_rows <- function(msg,
+                      rows
+) {
+  old <- options(warning.length = 8000, width = 200)
+  on.exit(options(old))
+
+  n <- nrow(rows)
+  show <- as.data.frame(utils::head(x = rows, n = 20))
+  msg <- paste0(
+    msg, '\n',
+    paste(utils::capture.output(print(show, row.names = F)), collapse = '\n')
+  )
+  if (n > 20) {
+    msg <- paste0(msg, '\n(... ', n - 20, ' more rows, ', n, ' in total)')
+  }
+  stop(msg, call. = F)
+}
+
+
 #' Expand each forage into low/mid/high SD groups, using normal-distribution
-#' probability mass: 0.1587 / 0.6827 / 0.1587. Forages with NA SD values stay
-#' as a single (mid) group. Negative adjusted de/dp values are clamped to 0
-#' with a single combined warning.
+#' probability mass: 0.1587 / 0.6827 / 0.1587. The mid group sits at the mean,
+#' and the low/high groups at the average of their tails (about 1.53 SD from
+#' the mean). Forages with NA SD values stay as a single (mid) group. Negative
+#' adjusted de/dp values are clamped to 0 with a single combined warning.
 #'
 #' @keywords internal
 #' @noRd
@@ -805,7 +1015,10 @@ expand_sd_groups <- function(df,
   p_tail <- stats::pnorm(q = -1)
   p_mid <- 1 - 2 * p_tail
 
-  #2) forages with both SDs present get expanded; others stay single
+  #2) average distance from the mean, in SDs, of values beyond 1 SD (about 1.53)
+  k_tail <- stats::dnorm(x = 1) / p_tail
+
+  #3) forages with both SDs present get expanded; others stay single
   has_sd <- !is.na(df$sd_de) & !is.na(df$sd_dp)
   single <- df[!has_sd, , drop = F]
   multi <- df[ has_sd, , drop = F]
@@ -828,8 +1041,8 @@ expand_sd_groups <- function(df,
     low <- multi
     low$group <- 'low'
     low$group_prop <- p_tail
-    low$de_adj <- pmax(low$de - low$sd_de, 0)
-    low$dp_adj <- pmax(low$dp - low$sd_dp, 0)
+    low$de_adj <- pmax(low$de - k_tail * low$sd_de, 0)
+    low$dp_adj <- pmax(low$dp - k_tail * low$sd_dp, 0)
     low$density_group_g_m2 <- low$density_g_m2 * p_tail
 
     mid <- multi
@@ -842,15 +1055,16 @@ expand_sd_groups <- function(df,
     high <- multi
     high$group <- 'high'
     high$group_prop <- p_tail
-    high$de_adj <- high$de + high$sd_de
-    high$dp_adj <- high$dp + high$sd_dp
+    high$de_adj <- high$de + k_tail * high$sd_de
+    high$dp_adj <- high$dp + k_tail * high$sd_dp
     high$density_group_g_m2 <- high$density_g_m2 * p_tail
 
-    clamped <- (multi$de - multi$sd_de < 0) | (multi$dp - multi$sd_dp < 0)
+    clamped <- (multi$de - k_tail * multi$sd_de < 0) |
+      (multi$dp - k_tail * multi$sd_dp < 0)
     if (any(clamped, na.rm = T)) {
       warning(
-        'Some low-group de/dp values were clamped to 0 because mean - SD ',
-        'was negative.', call. = F
+        'Some low-group de/dp values were clamped to 0 because the mean minus ',
+        'about 1.53 SD was negative.', call. = F
       )
     }
     multi <- rbind(low, mid, high)
@@ -883,6 +1097,9 @@ solve_one_lp <- function(df,
   dp <- df$dp_adj
   forages <- unique(df$forage_id)
   diet_lk <- tapply(X = df$diet_proportion, INDEX = df$forage_id, FUN = function(x) x[1])
+  plant_id <- as.character(df$plant_id)
+  plants <- unique(plant_id)
+  plant_lk <- tapply(X = df$plant_cap, INDEX = plant_id, FUN = function(x) x[1])
 
   # ----------------------------------------------------------------------------------------------------------------------
   # build the objective and constraints
@@ -915,24 +1132,35 @@ solve_one_lp <- function(df,
   #6) per-forage diet_proportion caps (combined across SD groups)
   for (f in forages) {
     p_f <- diet_lk[[f]]
-    if (is.na(p_f) || p_f >= 1) next
+    if (p_f >= 1) next
     mask <- as.numeric(df$forage_id == f)
     constr_rows <- c(constr_rows, list(mask - p_f))
     constr_dir <- c(constr_dir, '<=')
     constr_rhs <- c(constr_rhs, 0)
   }
 
-  #7) generic max_any_forage_prop cap (combined across SD groups)
+  #7) whole-plant caps (combined across parts or phenologies and SD groups); a
+  # plant with one part or phenology in the patch is already held by #6
+  for (p in plants) {
+    if (plant_lk[[p]] >= 1) next
+    if (length(unique(df$forage_id[plant_id == p])) == 1) next
+    mask <- as.numeric(plant_id == p)
+    constr_rows <- c(constr_rows, list(mask - plant_lk[[p]]))
+    constr_dir <- c(constr_dir, '<=')
+    constr_rhs <- c(constr_rhs, 0)
+  }
+
+  #8) generic max_any_forage_prop cap, also on the whole plant
   if (max_any_forage_prop < 1) {
-    for (f in forages) {
-      mask <- as.numeric(df$forage_id == f)
+    for (p in plants) {
+      mask <- as.numeric(plant_id == p)
       constr_rows <- c(constr_rows, list(mask - max_any_forage_prop))
       constr_dir <- c(constr_dir, '<=')
       constr_rhs <- c(constr_rhs, 0)
     }
   }
 
-  #8) assemble the matrix and solve
+  #9) assemble the matrix and solve
   constr_mat <- do.call(what = rbind, args = constr_rows)
 
   lp_out <- lpSolve::lp(
@@ -965,14 +1193,18 @@ solve_one_lp <- function(df,
       at_dp <- abs(mean_dp_sol - dp_req) < .tol * max(1, dp_req)
       at_biomass <- abs(total_used - total_avail) < .tol * max(1, total_avail)
 
-      # check if any forage is at its diet_proportion or max_any_forage_prop
-      # cap (combined across SD groups)
-      at_diet_cap <- any(vapply(X = forages, FUN = function(f) {
-        used_f <- sum(x[df$forage_id == f])
-        prop_f <- if (total_used > 0) used_f / total_used else 0
-        cap_f <- min(diet_lk[[f]], max_any_forage_prop, na.rm = T)
-        abs(prop_f - cap_f) < .tol
+      # check if any part or phenology is at its own cap, or any whole plant is
+      # at its diet_proportion or max_any_forage_prop cap
+      at_forage_cap <- any(vapply(X = forages, FUN = function(f) {
+        prop_f <- sum(x[df$forage_id == f]) / total_used
+        abs(prop_f - diet_lk[[f]]) < .tol
       }, FUN.VALUE = logical(1)))
+      at_plant_cap <- any(vapply(X = plants, FUN = function(p) {
+        prop_p <- sum(x[plant_id == p]) / total_used
+        cap_p <- min(plant_lk[[p]], max_any_forage_prop)
+        abs(prop_p - cap_p) < .tol
+      }, FUN.VALUE = logical(1)))
+      at_diet_cap <- at_forage_cap || at_plant_cap
 
       # priority: biomass > de > dp > diet_cap
       limiting <- if (at_biomass) {
@@ -1081,7 +1313,7 @@ build_summary_row <- function(patch_bio_df,
     }
     animal_days <- if (!is.na(dmi_g_day)) {
       adj_g_m2 <- max(suitable_g_m2 - min_total_g_m2, 0)
-      round(x = (adj_g_m2 / dmi_g_day) * m2_to_out, digits = 2)
+      (adj_g_m2 / dmi_g_day) * m2_to_out
     } else {
       NA_real_
     }
