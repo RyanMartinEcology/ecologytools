@@ -11,7 +11,7 @@ herbivore, using linear programming."></head><body>
 
     <a class="navbar-brand me-2" href="../index.html">ecologytools</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">1.1.1</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">1.1.2</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -94,7 +94,12 @@ patches. Also propagated to the <code>$detail</code> output as a column.</p></li
 <dd><p>Lookup data frame, one row per plant_id (and part).
 Required columns: <code>plant_id</code> (character), <code>de</code> (numeric, digestible
 energy in <code>de_unit</code>), <code>dp</code> (numeric, digestible protein in g/100 g of
-dry matter), <code>diet_proportion</code> (numeric, 0–1).
+dry matter), <code>diet_proportion</code> (numeric, 0–1, the largest share of the
+diet the forage can make up, combined across its SD groups). This is a
+cap, not the share observed in the diet: 1 means no cap, and 0 leaves
+the forage out. If the caps of the forages in a patch add up to less
+than 1, suitable biomass is 0, because those forages cannot make up a
+whole diet.
 Optional columns:</p><ul><li><p><code>plant_part</code> or <code>plant_phenology</code> (character) – must match the
 column name used in <code>biomass_data</code>.</p></li>
 <li><p><code>sd_de</code> and <code>sd_dp</code> (numeric) – standard deviations of <code>de</code> and

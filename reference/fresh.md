@@ -59,7 +59,12 @@ fresh(
   Lookup data frame, one row per plant_id (and part). Required columns:
   `plant_id` (character), `de` (numeric, digestible energy in
   `de_unit`), `dp` (numeric, digestible protein in g/100 g of dry
-  matter), `diet_proportion` (numeric, 0–1). Optional columns:
+  matter), `diet_proportion` (numeric, 0–1, the largest share of the
+  diet the forage can make up, combined across its SD groups). This is a
+  cap, not the share observed in the diet: 1 means no cap, and 0 leaves
+  the forage out. If the caps of the forages in a patch add up to less
+  than 1, suitable biomass is 0, because those forages cannot make up a
+  whole diet. Optional columns:
 
   - `plant_part` or `plant_phenology` (character) – must match the
     column name used in `biomass_data`.
