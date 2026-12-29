@@ -60,11 +60,16 @@ fresh(
   `plant_id` (character), `de` (numeric, digestible energy in
   `de_unit`), `dp` (numeric, digestible protein in g/100 g of dry
   matter), `diet_proportion` (numeric, 0–1, the largest share of the
-  diet the forage can make up, combined across its SD groups). This is a
-  cap, not the share observed in the diet: 1 means no cap, and 0 leaves
-  the forage out. If the caps of the forages in a patch add up to less
-  than 1, suitable biomass is 0, because those forages cannot make up a
-  whole diet. Optional columns:
+  diet the plant can make up). This is a cap, not the share observed in
+  the diet: 1 means no cap, and 0 leaves the plant out. The cap applies
+  to the whole plant (`plant_id`), adding up all of its parts or
+  phenologies and SD groups. If a plant's rows have different caps, each
+  part or phenology is held to its own cap and the plant's total to the
+  largest one in `nutrition_data`. If the caps of the plants in a patch
+  add up to less than 1, suitable biomass is 0, because those plants
+  cannot make up a whole diet. The function stops if `diet_proportion`
+  is blank (`NA`), below 0, or above 1 for any forage in `biomass_data`.
+  Optional columns:
 
   - `plant_part` or `plant_phenology` (character) – must match the
     column name used in `biomass_data`.
@@ -74,8 +79,14 @@ fresh(
     must be present or neither. If present, each forage is expanded into
     low/mid/high SD groups in the LP (proportions 0.16 / 0.68 / 0.16
     from the normal distribution), allowing partial inclusion of forages
-    near a nutritional threshold. Forages with `NA` SD values stay as a
-    single (mean) group.
+    near a nutritional threshold. The mid group sits at the mean. The
+    low and high groups sit at the average of the forage in their tails,
+    about 1.53 SD below and above the mean, with values below 0 set
+    to 0. The groups assume that energy and protein vary together: the
+    high group gets both the high `de` and the high `dp`, and the low
+    group gets both low values. If they do not vary together within a
+    forage, suitable biomass can be too high when both requirements are
+    limiting. Forages with `NA` SD values stay as a single (mean) group.
 
 - biomass_unit:
 
@@ -118,8 +129,9 @@ fresh(
   `animal_de_req` and `animal_dp_req` are both vectors they must be the
   same length, and each pair (`animal_de_req[i]`, `animal_dp_req[i]`) is
   a separate LP solve per patch, producing a separate row in `summary`
-  and a separate set of rows in `detail`. If one is scalar and the other
-  is a vector, the scalar is recycled to match the vector's length.
+  and a separate set of rows in `detail`. A pair given more than once is
+  solved once, with a warning. If one is scalar and the other is a
+  vector, the scalar is recycled to match the vector's length.
 
 - animal_dp_req:
 
@@ -136,10 +148,11 @@ fresh(
 
 - max_any_forage_prop:
 
-  Scalar in \[0, 1\]. Caps the proportion of any single forage (summed
-  across SD groups) in the diet. Intended to enforce dietary diversity
-  for generalist herbivores that cannot tolerate any single forage
-  dominating their diet. Default 1 (no effect).
+  Scalar in \[0, 1\]. Caps the proportion of any single plant
+  (`plant_id`, summed across its parts or phenologies and SD groups) in
+  the diet. Intended to enforce dietary diversity for generalist
+  herbivores that cannot tolerate any single plant dominating their
+  diet. Default 1 (no effect).
 
 - min_total_biomass:
 
@@ -166,7 +179,9 @@ components.
   `mean_de_total`, `mean_dp_total`, `mean_de_suitable`,
   `mean_dp_suitable`, `n_forages_used`, `limiting_constraint`. A logical
   `infeasible` column is added only if at least one row was infeasible.
-  See Units below.
+  `n_forages_used` counts the forages that the function selected some
+  of, with each part or phenology of a plant counted separately. See
+  Units below.
 
 - `detail` – a tibble with one row per forage per patch per constraint
   pair (SD groups collapsed back to the biological forage). Columns:
@@ -196,6 +211,24 @@ components.
 - `warnings` – a character vector of warning messages issued during the
   call, or the string `"no warnings"` if none fired.
 
+`limiting_constraint` names what limited suitable biomass in a patch:
+
+- `biomass`: all the forage was used, or no diet met the requirements
+  and suitable biomass is 0.
+
+- `de`: the diet is right at the energy requirement.
+
+- `dp`: the diet is right at the protein requirement.
+
+- `diet_cap`: a plant, or one of its phenologies or parts, is at its
+  largest allowed share.
+
+If more than one applies, the first in this order is shown.
+
+If no diet in a patch meets both requirements, suitable biomass is 0.
+Suitable biomass is `NA` only if the solver fails on a patch, and an
+`infeasible` column is then added to the summary.
+
 ## Details
 
 This implementation follows the linear-programming formulation of Hanley
@@ -214,13 +247,26 @@ et al. (2012) but departs from the original in the following ways:
   the low/mid/high SD groups (0.16 / 0.68 / 0.16) rather than the equal
   thirds (1/3 / 1/3 / 1/3) used by Hanley et al. The probability-based
   discretization is statistically consistent with the assumption of
-  normality implied by reporting SDs in the first place.
-
-- Infeasible LP solves return `NA` rather than 0, with an `infeasible`
-  column added to the summary.
+  normality implied by reporting SDs in the first place. The low and
+  high groups take the average value of their tails, about 1.53 SD from
+  the mean, and the mid group takes the mean.
 
 - `min_total_biomass` is specified in the user's chosen
   `output_area_unit` rather than fixed at kg/ha.
+
+## Input checks
+
+The function stops and names the rows if any of these are found:
+
+- In `biomass_data`: missing or negative `biomass` (0 is fine), or a
+  missing `plant_part`, `plant_phenology`, or `habitat_type` when that
+  column is present. Empty text counts as missing.
+
+- In `nutrition_data`: missing or negative `de` or `dp`, negative
+  `sd_de` or `sd_dp` (`NA` is fine), or a `diet_proportion` that is
+  missing or outside 0 to 1. Only rows that `biomass_data` uses are
+  checked. A missing `plant_part` or `plant_phenology` stops the
+  function for any plant in `biomass_data`.
 
 ## Units
 
