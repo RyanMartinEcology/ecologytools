@@ -599,9 +599,11 @@ fresh <- function(
         stringsAsFactors = F
       )
 
-      #2) solve one LP per patch x constraint pair and collect summary/detail rows
+      #2) solve one LP per patch x constraint pair and collect summary/detail rows,
+      # plus the unrounded solution for the habitat table
       summary_rows <- list()
       detail_rows <- list()
+      used_rows <- list()
 
       for (pid in patches) {
         patch_df <- expanded[expanded$patch_id == pid, , drop = F]
@@ -622,6 +624,17 @@ fresh <- function(
             patch_bio_df, patch_df, lp_res, de_req_k, dp_req_k,
             g_m2_to_out, dmi_g_day, min_total_g_m2, pid
           )
+          if (use_habitat) {
+            used_rows[[length(used_rows) + 1]] <- data.frame(
+              patch_id = pid,
+              pair = k,
+              habitat_type = patch_df$habitat_type,
+              de_adj = patch_df$de_adj,
+              dp_adj = patch_df$dp_adj,
+              used_g_m2 = lp_res$x,
+              stringsAsFactors = F
+            )
+          }
         }
       }
 
@@ -644,7 +657,8 @@ fresh <- function(
       #1) summarize per habitat type only when habitat_type is present
       habitat_df <- if (use_habitat) {
         build_habitat_table(
-          bio_df, detail_df, constraint_pairs, g_m2_to_out
+          bio_df, detail_df, do.call(what = rbind, args = used_rows),
+          constraint_pairs, g_m2_to_out
         )
       } else {
         NULL
@@ -1130,6 +1144,9 @@ build_detail_row <- function(patch_df,
 #' @param detail_df The assembled detail tibble (all patches, all constraint
 #'   pairs) with columns patch_id, de_req, dp_req, habitat_type,
 #'   biomass_available (in output units), biomass_used (in output units).
+#' @param used_df The unrounded LP solutions, one row per forage x SD group
+#'   per patch per constraint pair, with columns patch_id, pair (row of
+#'   constraint_pairs), habitat_type, de_adj, dp_adj, used_g_m2.
 #' @param constraint_pairs Data frame with de_req and dp_req columns.
 #' @param g_m2_to_out Conversion factor from g/m^2 to output area unit.
 #'
@@ -1138,6 +1155,7 @@ build_detail_row <- function(patch_df,
 
 build_habitat_table <- function(bio_df,
                                 detail_df,
+                                used_df,
                                 constraint_pairs,
                                 g_m2_to_out
 ) {
@@ -1206,30 +1224,24 @@ build_habitat_table <- function(bio_df,
         sum(d$biomass_used, na.rm = T)
       }, FUN.VALUE = numeric(1))
 
-      #3) weighted mean DE/DP suitable: join back to bio_df for de/dp values,
-      # using biomass_used as weights, matched on patch_id x forage_id via detail
+      #3) weighted mean DE/DP suitable: SD-adjusted values weighted by the biomass
+      # the LP selected, from the unrounded solution as in the patch summary; NA
+      # where nothing was selected (same 1e-9 cutoff as n_forages_used)
+      used_k <- used_df[
+        used_df$pair == k &
+          used_df$habitat_type %in% ht, , drop = F
+      ]
+
       wt_de_suit_per_patch <- vapply(X = patches_ht, FUN = function(pid) {
-        d <- det_k[det_k$patch_id == pid, , drop = F]
-        w <- d$biomass_used
-        w[is.na(w)] <- 0
-        total_w <- sum(w)
-        if (total_w == 0) return(NA_real_)
-        bio_p <- bio_df[bio_df$patch_id == pid &
-                          bio_df$habitat_type == ht, , drop = F]
-        if (nrow(bio_p) == 0 || sum(bio_p$density_g_m2) == 0) return(NA_real_)
-        sum(bio_p$de * bio_p$density_g_m2) / sum(bio_p$density_g_m2)
+        d <- used_k[used_k$patch_id == pid, , drop = F]
+        w <- sum(d$used_g_m2)
+        if (!is.na(w) && w > 1e-9) sum(d$de_adj * d$used_g_m2) / w else NA_real_
       }, FUN.VALUE = numeric(1))
 
       wt_dp_suit_per_patch <- vapply(X = patches_ht, FUN = function(pid) {
-        d <- det_k[det_k$patch_id == pid, , drop = F]
-        w <- d$biomass_used
-        w[is.na(w)] <- 0
-        total_w <- sum(w)
-        if (total_w == 0) return(NA_real_)
-        bio_p <- bio_df[bio_df$patch_id == pid &
-                          bio_df$habitat_type == ht, , drop = F]
-        if (nrow(bio_p) == 0 || sum(bio_p$density_g_m2) == 0) return(NA_real_)
-        sum(bio_p$dp * bio_p$density_g_m2) / sum(bio_p$density_g_m2)
+        d <- used_k[used_k$patch_id == pid, , drop = F]
+        w <- sum(d$used_g_m2)
+        if (!is.na(w) && w > 1e-9) sum(d$dp_adj * d$used_g_m2) / w else NA_real_
       }, FUN.VALUE = numeric(1))
 
       mean_suit_bio <- round(x = mean(x = suit_per_patch, na.rm = T), digits = 2)
