@@ -2,7 +2,8 @@
 
 ## Authors
 
-- **Ryan Martin**. Author, maintainer.
+- **[Ryan Martin](https://ryanmartinecology.github.io)**. Author,
+  maintainer.
 
 ## Citation
 
