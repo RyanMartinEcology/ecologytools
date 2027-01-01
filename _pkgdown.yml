@@ -2,3 +2,6 @@ url: https://ryanmartinecology.github.io/ecologytools/
 template:
   bootstrap: 5
 
+authors:
+  Ryan Martin:
+    href: https://ryanmartinecology.github.io
