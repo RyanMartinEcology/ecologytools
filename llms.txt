@@ -7,7 +7,7 @@
 [![License:
 GPL-3](https://img.shields.io/badge/License-GPL--3-2A3B28?style=flat-square)](https://www.gnu.org/licenses/gpl-3.0)
 [![R](https://img.shields.io/badge/R-%E2%89%A5%204.5.0-4E8F87?style=flat-square&logo=r&logoColor=white)](https://www.r-project.org/)
-![Version](https://img.shields.io/badge/version-1.0-2A3B28?style=flat-square)![Status](https://img.shields.io/badge/status-active-40CFBB?style=flat-square)
+![Version](https://img.shields.io/badge/version-1.2.0-2A3B28?style=flat-square)![Status](https://img.shields.io/badge/status-active-40CFBB?style=flat-square)
 
 [Installation](#install)  •  [FRESH](#fresh)  •  [Plotting](#plotting)
  •  [Spatial](#spatial)  •  [Forage & Diet](#diet)  • 
